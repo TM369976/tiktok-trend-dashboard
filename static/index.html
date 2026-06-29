@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TikTok Trend Radar</title>
+<style>
+  :root {
+    --bg: #0b0b14;
+    --panel: #15151f;
+    --panel-2: #1d1d2b;
+    --line: #2a2a3c;
+    --text: #f2f2f7;
+    --muted: #8b8ba3;
+    --pink: #fe2c55;
+    --cyan: #25f4ee;
+    --green: #2ecc71;
+    --red: #ff5c7a;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: radial-gradient(1200px 600px at 20% -10%, #1b1030 0%, var(--bg) 55%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 28px 18px 60px;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+
+  header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo {
+    width: 46px; height: 46px; border-radius: 13px;
+    background: linear-gradient(135deg, var(--cyan), var(--pink));
+    display: grid; place-items: center; font-size: 24px;
+    box-shadow: 0 0 24px rgba(254,44,85,.45);
+  }
+  h1 { font-size: 22px; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 13px; }
+
+  .status { display: flex; align-items: center; gap: 18px; }
+  .live { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); transition: background .3s; }
+  .dot.on { background: var(--green); box-shadow: 0 0 10px var(--green); animation: pulse 1.8s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+  button.refresh {
+    background: linear-gradient(135deg, var(--pink), #ff6a8b);
+    color: #fff; border: 0; padding: 10px 18px; border-radius: 12px;
+    font-weight: 600; cursor: pointer; font-size: 13px; transition: transform .12s, box-shadow .2s;
+  }
+  button.refresh:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(254,44,85,.4); }
+  button.refresh:active { transform: scale(.97); }
+
+  .source { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; letter-spacing: .5px; border: 1px solid var(--line); color: var(--muted); }
+  .source.live { color: var(--green); border-color: var(--green); box-shadow: 0 0 10px rgba(46,204,113,.3); }
+  .source.demo { color: #f0b429; border-color: #6b5a1f; }
+
+  /* clickable video rows + play affordance */
+  .row.video { cursor: pointer; }
+  .row.video .title::before { content: "▶"; color: var(--pink); font-size: 11px; margin-right: 7px; opacity: .8; }
+
+  /* video modal */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,.72); backdrop-filter: blur(4px);
+    display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px;
+  }
+  .modal-bg.open { display: flex; animation: fadeIn .2s; }
+  .modal {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 18px;
+    width: min(420px, 100%); max-height: 90vh; overflow: hidden; display: flex; flex-direction: column;
+  }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  .modal-head .t { font-weight: 700; font-size: 15px; }
+  .modal-close { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-size: 16px; }
+  .modal-body { padding: 0; min-height: 540px; display: grid; place-items: center; }
+  .modal-body iframe { width: 100%; height: 580px; border: 0; }
+  .modal-note { color: var(--muted); font-size: 13px; padding: 40px 24px; text-align: center; line-height: 1.7; }
+  .modal-note a { color: var(--cyan); }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 26px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; }
+  .stat .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
+  .stat .v { font-size: 26px; font-weight: 700; margin-top: 6px; background: linear-gradient(135deg,var(--cyan),var(--pink)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+  .tab {
+    background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+    padding: 9px 18px; border-radius: 999px; cursor: pointer; font-size: 14px; font-weight: 600;
+    transition: all .15s;
+  }
+  .tab.active { color: #fff; background: linear-gradient(135deg, rgba(37,244,238,.18), rgba(254,44,85,.22)); border-color: var(--pink); }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .row {
+    display: grid; align-items: center; gap: 14px; padding: 14px 18px;
+    border-bottom: 1px solid var(--line); transition: background .2s;
+    animation: fadeIn .35s ease both;
+  }
+  .row:last-child { border-bottom: 0; }
+  .row:hover { background: var(--panel-2); }
+  @keyframes fadeIn { from { opacity:0; transform: translateY(6px);} to {opacity:1; transform:none;} }
+  .flash { animation: flash 1s ease; }
+  @keyframes flash { 0% { background: rgba(37,244,238,.22);} 100% { background: transparent;} }
+
+  .rank { font-size: 18px; font-weight: 800; width: 34px; text-align: center; color: var(--muted); }
+  .rank.top { color: var(--pink); }
+  .title { font-weight: 600; font-size: 15px; }
+  .meta { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .tag-cat { display:inline-block; font-size: 11px; padding: 2px 9px; border-radius: 999px; background: var(--panel-2); border:1px solid var(--line); color: var(--cyan); margin-left: 8px; }
+  .nums { display: flex; gap: 18px; text-align: right; }
+  .num .n { font-weight: 700; font-size: 14px; }
+  .num .l { color: var(--muted); font-size: 11px; }
+
+  .row.video { grid-template-columns: 34px 1fr auto; }
+  .row.hashtag { grid-template-columns: 34px 1fr auto; }
+  .row.sound { grid-template-columns: 34px 1fr auto; }
+
+  footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 28px; }
+  @media (max-width: 620px) {
+    .stats { grid-template-columns: 1fr; }
+    .nums { gap: 12px; }
+    .num.hide-sm { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">📈</div>
+      <div>
+        <h1>TikTok Trend Radar</h1>
+        <div class="sub">リアルタイム・トレンドリサーチ ダッシュボード</div>
+      </div>
+    </div>
+    <div class="status">
+      <div class="live"><span class="dot" id="dot"></span><span id="connText">接続中…</span></div>
+      <span class="source" id="sourceBadge">—</span>
+      <button class="refresh" id="refreshBtn">今すぐ更新</button>
+    </div>
+  </header>
+
+  <section class="stats">
+    <div class="stat"><div class="k">最終更新</div><div class="v" id="stLast">—</div></div>
+    <div class="stat"><div class="k">累計視聴数 (上位)</div><div class="v" id="stViews">—</div></div>
+    <div class="stat"><div class="k">スナップショット数</div><div class="v" id="stSnap">—</div></div>
+  </section>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="videos">🎬 動画</div>
+    <div class="tab" data-tab="hashtags"># ハッシュタグ</div>
+    <div class="tab" data-tab="sounds">🎵 楽曲</div>
+  </div>
+
+  <div class="panel" id="list"></div>
+
+  <footer>15分ごとに自動更新 · FastAPI + WebSocket + SQLite + APScheduler</footer>
+</div>
+
+<div class="modal-bg" id="modalBg">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="t" id="modalTitle">動画</div>
+      <button class="modal-close" id="modalClose">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let state = { videos: [], hashtags: [], sounds: [] };
+let activeTab = "videos";
+let dataSource = "demo";
+let prevRanks = { videos: {}, hashtags: {}, sounds: {} };
+
+function fmt(n) {
+  if (n >= 1e9) return (n/1e9).toFixed(1) + "B";
+  if (n >= 1e6) return (n/1e6).toFixed(1) + "M";
+  if (n >= 1e3) return (n/1e3).toFixed(1) + "K";
+  return String(n);
+}
+function fmtTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+}
+
+function renderStats(stats) {
+  $("#stLast").textContent = fmtTime(stats.last_updated);
+  $("#stViews").textContent = fmt(stats.total_views || 0);
+  $("#stSnap").textContent = stats.snapshot_count || 0;
+  dataSource = stats.data_source || "demo";
+  const badge = $("#sourceBadge");
+  badge.className = "source " + dataSource;
+  badge.textContent = dataSource === "live" ? "LIVE · TikTok API" : "DEMO データ";
+}
+
+function deltaBadge(tab, key, rank) {
+  const prev = prevRanks[tab][key];
+  if (prev === undefined || prev === rank) return "";
+  const up = rank < prev;
+  const color = up ? "var(--green)" : "var(--red)";
+  const arrow = up ? "▲" : "▼";
+  return `<span style="color:${color};font-size:11px;margin-left:6px;">${arrow}${Math.abs(prev-rank)}</span>`;
+}
+
+function rowVideo(v) {
+  return `<div class="row video" data-vid="${v.video_id}" data-author="${v.author}">
+    <div class="rank ${v.rank<=3?'top':''}">${v.rank}</div>
+    <div>
+      <div class="title">${v.author} ${deltaBadge('videos', v.author, v.rank)}</div>
+      <div class="meta">${v.description} · ${v.region}</div>
+    </div>
+    <div class="nums">
+      <div class="num"><div class="n">${fmt(v.views)}</div><div class="l">再生</div></div>
+      <div class="num hide-sm"><div class="n">${fmt(v.likes)}</div><div class="l">いいね</div></div>
+      <div class="num hide-sm"><div class="n">${fmt(v.shares)}</div><div class="l">シェア</div></div>
+    </div>
+  </div>`;
+}
+function rowHashtag(h) {
+  return `<div class="row hashtag">
+    <div class="rank ${h.rank<=3?'top':''}">${h.rank}</div>
+    <div>
+      <div class="title">#${h.name}<span class="tag-cat">${h.category}</span> ${deltaBadge('hashtags', h.name, h.rank)}</div>
+      <div class="meta">${fmt(h.post_count)} 投稿</div>
+    </div>
+    <div class="nums">
+      <div class="num"><div class="n">${fmt(h.view_count)}</div><div class="l">視聴</div></div>
+    </div>
+  </div>`;
+}
+function rowSound(s) {
+  return `<div class="row sound">
+    <div class="rank ${s.rank<=3?'top':''}">${s.rank}</div>
+    <div>
+      <div class="title">${s.title} ${deltaBadge('sounds', s.title, s.rank)}</div>
+      <div class="meta">${s.artist}</div>
+    </div>
+    <div class="nums">
+      <div class="num"><div class="n">${fmt(s.video_count)}</div><div class="l">使用動画</div></div>
+    </div>
+  </div>`;
+}
+
+function render() {
+  const list = $("#list");
+  const data = state[activeTab] || [];
+  const fn = { videos: rowVideo, hashtags: rowHashtag, sounds: rowSound }[activeTab];
+  list.innerHTML = data.map(fn).join("");
+}
+
+function snapshotRanks() {
+  for (const tab of ["videos", "hashtags", "sounds"]) {
+    const keyName = tab === "videos" ? "author" : (tab === "hashtags" ? "name" : "title");
+    prevRanks[tab] = {};
+    (state[tab] || []).forEach(r => { prevRanks[tab][r[keyName]] = r.rank; });
+  }
+}
+
+// --- WebSocket ---
+let ws;
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+
+  ws.onopen = () => {
+    $("#dot").classList.add("on");
+    $("#connText").textContent = "ライブ接続中";
+  };
+  ws.onclose = () => {
+    $("#dot").classList.remove("on");
+    $("#connText").textContent = "再接続中…";
+    setTimeout(connect, 2500);
+  };
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.event === "update") snapshotRanks(); // remember old ranks for delta arrows
+    state.videos = msg.videos;
+    state.hashtags = msg.hashtags;
+    state.sounds = msg.sounds;
+    renderStats(msg.stats);
+    render();
+    if (msg.event === "update") {
+      const rows = document.querySelectorAll(".row");
+      rows.forEach(r => { r.classList.add("flash"); setTimeout(()=>r.classList.remove("flash"), 1000); });
+    }
+  };
+}
+
+// --- UI events ---
+document.querySelectorAll(".tab").forEach(t => {
+  t.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+    t.classList.add("active");
+    activeTab = t.dataset.tab;
+    render();
+  });
+});
+$("#refreshBtn").addEventListener("click", () => {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send("refresh");
+});
+
+// --- video embed modal ---
+function openVideo(vid, author) {
+  $("#modalTitle").textContent = author || "動画";
+  const body = $("#modalBody");
+  // Live ids are numeric TikTok video ids -> real embeddable player.
+  if (dataSource === "live" && /^\d+$/.test(vid)) {
+    body.innerHTML = `<iframe src="https://www.tiktok.com/embed/v2/${vid}"
+        allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>`;
+  } else {
+    body.innerHTML = `<div class="modal-note">
+      これは <b>デモデータ</b> のため再生できません。<br>
+      <code>.env</code> に TikTok API キーを設定すると、ここに実際の動画が
+      埋め込まれて再生できます。<br><br>
+      （動画ID: ${vid}）
+    </div>`;
+  }
+  $("#modalBg").classList.add("open");
+}
+function closeVideo() {
+  $("#modalBg").classList.remove("open");
+  $("#modalBody").innerHTML = ""; // stop playback
+}
+$("#list").addEventListener("click", (e) => {
+  const row = e.target.closest(".row.video");
+  if (row) openVideo(row.dataset.vid, row.dataset.author);
+});
+$("#modalClose").addEventListener("click", closeVideo);
+$("#modalBg").addEventListener("click", (e) => { if (e.target.id === "modalBg") closeVideo(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeVideo(); });
+
+connect();
+</script>
+</body>
+</html>

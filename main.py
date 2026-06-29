@@ -1,0 +1,203 @@
+"""TikTok Trend Research — real-time dashboard backend.
+
+Run with:  uvicorn main:app --reload
+Then open: http://127.0.0.1:8000
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from dotenv import load_dotenv
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+load_dotenv(Path(__file__).parent / ".env")  # read TikTok API key if present
+
+import database as db
+import data_generator as gen
+import tiktok_client
+
+STATIC_DIR = Path(__file__).parent / "static"
+REFRESH_MINUTES = 15
+
+# Which source produced the latest snapshot: "live" (TikTok API) or "demo".
+DATA_SOURCE = "demo"
+
+
+class ConnectionManager:
+    """Tracks live WebSocket clients and broadcasts snapshots to all of them."""
+
+    def __init__(self) -> None:
+        self.active: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self.active.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self.active.discard(ws)
+
+    async def broadcast(self, message: dict) -> None:
+        payload = json.dumps(message, ensure_ascii=False)
+        dead = []
+        for ws in self.active:
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws)
+
+
+manager = ConnectionManager()
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def refresh_data() -> str:
+    """Generate a fresh snapshot and persist it. Returns the captured_at ts.
+
+    Uses the live TikTok Research API when credentials are configured, and
+    falls back to demo data if keys are missing or the API call fails.
+    """
+    global DATA_SOURCE
+    captured_at = _now_iso()
+
+    videos = hashtags = sounds = None
+    if tiktok_client.is_configured():
+        try:
+            videos, hashtags, sounds = tiktok_client.fetch_snapshot()
+            DATA_SOURCE = "live"
+        except Exception as exc:  # noqa: BLE001 — degrade gracefully, keep app up
+            print(f"[tiktok] live fetch failed, using demo data: {exc}")
+            videos = hashtags = sounds = None
+
+    if videos is None:
+        videos = gen.generate_videos()
+        hashtags = gen.generate_hashtags()
+        sounds = gen.generate_sounds()
+        DATA_SOURCE = "demo"
+
+    db.insert_videos(videos, captured_at)
+    db.insert_hashtags(hashtags, captured_at)
+    db.insert_sounds(sounds, captured_at)
+    return captured_at
+
+
+def _stats_with_source() -> dict:
+    return {**db.get_stats(), "data_source": DATA_SOURCE}
+
+
+def _snapshot_payload(event: str) -> dict:
+    return {
+        "event": event,
+        "videos": db.get_latest_videos(),
+        "hashtags": db.get_latest_hashtags(),
+        "sounds": db.get_latest_sounds(),
+        "stats": _stats_with_source(),
+    }
+
+
+async def scheduled_refresh() -> None:
+    """APScheduler job: refresh data, then push it to every connected client."""
+    # DB work is sync/blocking — keep the event loop free.
+    await asyncio.to_thread(refresh_data)
+    await manager.broadcast(_snapshot_payload("update"))
+
+
+scheduler = AsyncIOScheduler()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init_db()
+    # Seed immediately so the dashboard is never empty on first load.
+    if not db.get_latest_videos():
+        refresh_data()
+    scheduler.add_job(
+        scheduled_refresh,
+        "interval",
+        minutes=REFRESH_MINUTES,
+        id="refresh",
+        replace_existing=True,
+    )
+    scheduler.start()
+    yield
+    scheduler.shutdown(wait=False)
+
+
+app = FastAPI(title="TikTok Trend Dashboard", lifespan=lifespan)
+
+
+# --- REST API -------------------------------------------------------------
+
+@app.get("/api/videos")
+def api_videos(limit: int = 20):
+    return db.get_latest_videos(limit)
+
+
+@app.get("/api/hashtags")
+def api_hashtags(limit: int = 20):
+    return db.get_latest_hashtags(limit)
+
+
+@app.get("/api/sounds")
+def api_sounds(limit: int = 20):
+    return db.get_latest_sounds(limit)
+
+
+@app.get("/api/hashtags/{name}/history")
+def api_hashtag_history(name: str, limit: int = 24):
+    return db.get_hashtag_history(name, limit)
+
+
+@app.get("/api/stats")
+def api_stats():
+    return _stats_with_source()
+
+
+@app.post("/api/refresh")
+async def api_refresh():
+    """Manual refresh trigger (the dashboard's 'Refresh now' button)."""
+    await scheduled_refresh()
+    return JSONResponse({"status": "ok", "refreshed_at": db.get_stats()["last_updated"]})
+
+
+# --- WebSocket ------------------------------------------------------------
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await manager.connect(ws)
+    try:
+        # Send the current state right away on connect.
+        await ws.send_text(
+            json.dumps(_snapshot_payload("init"), ensure_ascii=False)
+        )
+        while True:
+            # Keep the connection open; respond to client pings/manual refresh.
+            msg = await ws.receive_text()
+            if msg == "refresh":
+                await scheduled_refresh()
+    except WebSocketDisconnect:
+        manager.disconnect(ws)
+    except Exception:
+        manager.disconnect(ws)
+
+
+# --- Frontend -------------------------------------------------------------
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC_DIR / "index.html")
