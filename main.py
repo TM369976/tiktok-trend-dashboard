@@ -165,6 +165,31 @@ def api_hashtag_history(name: str, limit: int = 24):
     return db.get_hashtag_history(name, limit)
 
 
+@app.get("/api/search")
+def api_search(q: str = "", limit: int = 20):
+    """Keyword video search (e.g. ?q=女の子 ダンス)."""
+    q = (q or "").strip()
+    if not q:
+        return {"query": q, "videos": [], "data_source": DATA_SOURCE}
+    if tiktok_client.is_configured():
+        try:
+            vids = tiktok_client.search_videos(q, count=max(limit, 20), limit=limit)
+            return {"query": q, "videos": vids, "data_source": "live"}
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse(
+                status_code=502,
+                content={"query": q, "videos": [],
+                         "error": f"{type(exc).__name__}: {exc}"},
+            )
+    # demo fallback: substring filter over generated dummy videos
+    ql = q.lower()
+    demo = [v for v in gen.generate_videos(30)
+            if ql in v["description"].lower() or ql in v["author"].lower()]
+    for i, v in enumerate(demo[:limit], start=1):
+        v["rank"] = i
+    return {"query": q, "videos": demo[:limit], "data_source": "demo"}
+
+
 @app.get("/api/stats")
 def api_stats():
     return _stats_with_source()

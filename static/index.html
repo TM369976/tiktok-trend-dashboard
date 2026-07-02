@@ -83,6 +83,21 @@
   .stat .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
   .stat .v { font-size: 26px; font-weight: 700; margin-top: 6px; background: linear-gradient(135deg,var(--cyan),var(--pink)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
+  .searchbar { display: flex; gap: 8px; margin-bottom: 14px; }
+  .searchbar input {
+    flex: 1; background: var(--panel); border: 1px solid var(--line); color: var(--text);
+    padding: 12px 16px; border-radius: 12px; font-size: 14px; outline: none; transition: border-color .15s;
+  }
+  .searchbar input:focus { border-color: var(--cyan); }
+  .searchbar input::placeholder { color: var(--muted); }
+  .searchbar button {
+    background: linear-gradient(135deg, var(--cyan), #3ad0cf); color: #042; border: 0;
+    padding: 0 18px; border-radius: 12px; font-weight: 700; font-size: 14px; cursor: pointer; white-space: nowrap;
+  }
+  .searchbar button.ghost { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
+  .search-status { color: var(--muted); font-size: 13px; margin-bottom: 12px; min-height: 0; }
+  .search-status:empty { display: none; }
+
   .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
   .tab {
     background: var(--panel); border: 1px solid var(--line); color: var(--muted);
@@ -147,12 +162,19 @@
     <div class="stat"><div class="k">スナップショット数</div><div class="v" id="stSnap">—</div></div>
   </section>
 
+  <div class="searchbar">
+    <input id="searchInput" type="text" placeholder="動画を検索（例: 女の子 ダンス / ネタ / アーティスト名）" />
+    <button id="searchBtn">🔍 検索</button>
+    <button id="searchClear" class="ghost" style="display:none">✕ クリア</button>
+  </div>
+
   <div class="tabs">
     <div class="tab active" data-tab="videos">🎬 動画</div>
     <div class="tab" data-tab="hashtags"># ハッシュタグ</div>
     <div class="tab" data-tab="sounds">🎵 楽曲</div>
   </div>
 
+  <div id="searchStatus" class="search-status"></div>
   <div class="panel" id="list"></div>
 
   <footer>15分ごとに自動更新 · FastAPI + WebSocket + SQLite + APScheduler</footer>
@@ -174,6 +196,8 @@ let state = { videos: [], hashtags: [], sounds: [] };
 let activeTab = "videos";
 let dataSource = "demo";
 let prevRanks = { videos: {}, hashtags: {}, sounds: {} };
+let searchMode = false;
+let searchResults = [];
 
 function fmt(n) {
   if (n >= 1e9) return (n/1e9).toFixed(1) + "B";
@@ -247,6 +271,12 @@ function rowSound(s) {
 
 function render() {
   const list = $("#list");
+  if (searchMode) {
+    list.innerHTML = searchResults.length
+      ? searchResults.map(rowVideo).join("")
+      : `<div style="padding:28px;text-align:center;color:var(--muted)">該当する動画が見つかりませんでした</div>`;
+    return;
+  }
   const data = state[activeTab] || [];
   const fn = { videos: rowVideo, hashtags: rowHashtag, sounds: rowSound }[activeTab];
   list.innerHTML = data.map(fn).join("");
@@ -296,6 +326,7 @@ document.querySelectorAll(".tab").forEach(t => {
     document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
     t.classList.add("active");
     activeTab = t.dataset.tab;
+    exitSearch();
     render();
   });
 });
@@ -303,12 +334,43 @@ $("#refreshBtn").addEventListener("click", () => {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send("refresh");
 });
 
+// --- search ---
+async function doSearch() {
+  const q = $("#searchInput").value.trim();
+  if (!q) return;
+  $("#searchStatus").textContent = `「${q}」を検索中…`;
+  try {
+    const r = await fetch("/api/search?limit=24&q=" + encodeURIComponent(q));
+    const d = await r.json();
+    if (d.error) { $("#searchStatus").textContent = `検索エラー: ${d.error}`; return; }
+    searchResults = d.videos || [];
+    searchMode = true;
+    $("#searchClear").style.display = "";
+    const demo = d.data_source === "demo" ? "（デモデータ・APIキー未設定時）" : "";
+    $("#searchStatus").textContent = `「${q}」の検索結果: ${searchResults.length}件 ${demo}`;
+    render();
+  } catch (e) {
+    $("#searchStatus").textContent = "検索に失敗しました";
+  }
+}
+function exitSearch() {
+  searchMode = false;
+  searchResults = [];
+  $("#searchClear").style.display = "none";
+  $("#searchStatus").textContent = "";
+  $("#searchInput").value = "";
+}
+$("#searchBtn").addEventListener("click", doSearch);
+$("#searchInput").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
+$("#searchClear").addEventListener("click", () => { exitSearch(); render(); });
+
 // --- video embed modal ---
 function openVideo(vid, author) {
   $("#modalTitle").textContent = author || "動画";
   const body = $("#modalBody");
-  // Live ids are numeric TikTok video ids -> real embeddable player.
-  if (dataSource === "live" && /^\d+$/.test(vid)) {
+  // A numeric id is a real TikTok video id -> embeddable player (works for
+  // both trending and search results); non-numeric = demo dummy id.
+  if (/^\d+$/.test(vid)) {
     body.innerHTML = `<iframe src="https://www.tiktok.com/embed/v2/${vid}"
         allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>`;
   } else {

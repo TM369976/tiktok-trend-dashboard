@@ -125,7 +125,7 @@ def _extract_hashtags(v: dict) -> list[str]:
 
 # --- normalisation into our row schema ------------------------------------
 
-def _to_videos(raw: list[dict], limit: int = 15) -> list[dict]:
+def _to_videos(raw: list[dict], limit: int = 15, sort_by_views: bool = True) -> list[dict]:
     rows = []
     for v in raw:
         vid = _pick(v, "video_id", "aweme_id", "id", default="")
@@ -146,7 +146,8 @@ def _to_videos(raw: list[dict], limit: int = 15) -> list[dict]:
             "shares": int(_pick(v, "share_count", "statistics.share_count",
                                default=0) or 0),
         })
-    rows.sort(key=lambda r: r["views"], reverse=True)
+    if sort_by_views:
+        rows.sort(key=lambda r: r["views"], reverse=True)
     rows = rows[:limit]
     for rank, r in enumerate(rows, start=1):
         r["rank"] = rank
@@ -202,6 +203,15 @@ def _to_sounds(raw: list[dict], limit: int = 12) -> list[dict]:
     for rank, r in enumerate(rows, start=1):
         r["rank"] = rank
     return rows
+
+
+def search_videos(keywords: str, count: int = 20, limit: int = 20) -> list[dict]:
+    """Keyword search (e.g. '女の子 ダンス'). Returns normalised video rows."""
+    path = os.getenv("TIKTOK_SEARCH_PATH", "search/video")
+    payload = _get(path, {"keywords": keywords, "count": count})
+    raw = _find_video_list(payload)
+    # keep the API's relevance ordering rather than re-sorting by views.
+    return _to_videos(raw, limit=limit, sort_by_views=False)
 
 
 def fetch_snapshot() -> tuple[list[dict], list[dict], list[dict]]:
