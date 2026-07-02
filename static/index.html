@@ -98,6 +98,12 @@
   .search-status { color: var(--muted); font-size: 13px; margin-bottom: 12px; min-height: 0; }
   .search-status:empty { display: none; }
 
+  .profile-card { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; margin-bottom: 14px; }
+  .profile-card img { width: 54px; height: 54px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+  .profile-card .pname { font-weight: 700; font-size: 16px; }
+  .profile-card .pname .verified { color: var(--cyan); }
+  .profile-card .pmeta { color: var(--muted); font-size: 13px; margin-top: 3px; }
+
   .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
   .tab {
     background: var(--panel); border: 1px solid var(--line); color: var(--muted);
@@ -163,7 +169,7 @@
   </section>
 
   <div class="searchbar">
-    <input id="searchInput" type="text" placeholder="動画を検索（例: 女の子 ダンス / ネタ / アーティスト名）" />
+    <input id="searchInput" type="text" placeholder="キーワード / @ユーザー名 / 動画URL で検索（例: 女の子 ダンス, @mrbeast, https://tiktok.com/...）" />
     <button id="searchBtn">🔍 検索</button>
     <button id="searchClear" class="ghost" style="display:none">✕ クリア</button>
   </div>
@@ -175,6 +181,7 @@
   </div>
 
   <div id="searchStatus" class="search-status"></div>
+  <div id="profileCard" class="profile-card" style="display:none"></div>
   <div class="panel" id="list"></div>
 
   <footer>15分ごとに自動更新 · FastAPI + WebSocket + SQLite + APScheduler</footer>
@@ -334,31 +341,72 @@ $("#refreshBtn").addEventListener("click", () => {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send("refresh");
 });
 
-// --- search ---
+// --- search (auto-routes: keyword / @user / video URL) ---
+function showClear() { $("#searchClear").style.display = ""; searchMode = true; }
+function hideProfile() { const c = $("#profileCard"); c.style.display = "none"; c.innerHTML = ""; }
+function renderProfile(p) {
+  if (!p) { hideProfile(); return; }
+  const c = $("#profileCard");
+  c.style.display = "flex";
+  c.innerHTML = `
+    ${p.avatar ? `<img src="${p.avatar}" referrerpolicy="no-referrer" alt="">` : ""}
+    <div>
+      <div class="pname">${p.nickname} ${p.verified ? '<span class="verified">✓</span>' : ""}
+        <span style="color:var(--muted);font-weight:400">@${p.unique_id}</span></div>
+      <div class="pmeta">フォロワー ${fmt(p.followers)} · ♥ ${fmt(p.hearts)} · 投稿 ${fmt(p.video_count)}</div>
+      ${p.signature ? `<div class="pmeta">${p.signature}</div>` : ""}
+    </div>`;
+}
+
+let searchSeq = 0;
 async function doSearch() {
   const q = $("#searchInput").value.trim();
   if (!q) return;
-  $("#searchStatus").textContent = `「${q}」を検索中…`;
+  const seq = ++searchSeq;        // guard against stale/overlapping responses
+  hideProfile();
+  $("#searchStatus").textContent = "検索中…";
   try {
-    const r = await fetch("/api/search?limit=24&q=" + encodeURIComponent(q));
-    const d = await r.json();
-    if (d.error) { $("#searchStatus").textContent = `検索エラー: ${d.error}`; return; }
-    searchResults = d.videos || [];
-    searchMode = true;
-    $("#searchClear").style.display = "";
-    const demo = d.data_source === "demo" ? "（デモデータ・APIキー未設定時）" : "";
-    $("#searchStatus").textContent = `「${q}」の検索結果: ${searchResults.length}件 ${demo}`;
+    if (/tiktok\.com/i.test(q) || /^\d{8,}$/.test(q)) {
+      // ① video URL / id lookup
+      const d = await (await fetch("/api/video?url=" + encodeURIComponent(q))).json();
+      if (seq !== searchSeq) return;
+      if (d.error) { $("#searchStatus").textContent = "動画取得エラー: " + d.error; return; }
+      searchResults = d.video ? [d.video] : [];
+      showClear();
+      $("#searchStatus").textContent = "指定した動画の詳細（クリックで再生）";
+    } else if (q.startsWith("@")) {
+      // ② user lookup
+      const handle = q.replace(/^@/, "");
+      const d = await (await fetch("/api/user/" + encodeURIComponent(handle))).json();
+      if (seq !== searchSeq) return;
+      if (d.error) { $("#searchStatus").textContent = "ユーザー取得エラー: " + d.error; return; }
+      searchResults = d.videos || [];
+      showClear();
+      renderProfile(d.profile);
+      $("#searchStatus").textContent = `@${handle} の投稿: ${searchResults.length}件`;
+    } else {
+      // ③ keyword search
+      const d = await (await fetch("/api/search?limit=24&q=" + encodeURIComponent(q))).json();
+      if (seq !== searchSeq) return;
+      if (d.error) { $("#searchStatus").textContent = "検索エラー: " + d.error; return; }
+      searchResults = d.videos || [];
+      showClear();
+      const demo = d.data_source === "demo" ? "（デモデータ）" : "";
+      $("#searchStatus").textContent = `「${q}」の検索結果: ${searchResults.length}件 ${demo}`;
+    }
     render();
   } catch (e) {
-    $("#searchStatus").textContent = "検索に失敗しました";
+    if (seq === searchSeq) $("#searchStatus").textContent = "検索に失敗しました";
   }
 }
 function exitSearch() {
+  searchSeq++;              // invalidate any in-flight search
   searchMode = false;
   searchResults = [];
   $("#searchClear").style.display = "none";
   $("#searchStatus").textContent = "";
   $("#searchInput").value = "";
+  hideProfile();
 }
 $("#searchBtn").addEventListener("click", doSearch);
 $("#searchInput").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });

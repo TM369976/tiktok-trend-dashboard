@@ -190,6 +190,35 @@ def api_search(q: str = "", limit: int = 20):
     return {"query": q, "videos": demo[:limit], "data_source": "demo"}
 
 
+@app.get("/api/video")
+def api_video(url: str = ""):
+    """Look up a single video by TikTok URL or numeric id."""
+    url = (url or "").strip()
+    if not url:
+        return JSONResponse(status_code=400, content={"error": "url is required"})
+    if not tiktok_client.is_configured():
+        return JSONResponse(status_code=503,
+                            content={"error": "APIキーが未設定です（LIVEのみ対応）"})
+    try:
+        return {"video": tiktok_client.get_video(url), "data_source": "live"}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(status_code=502,
+                            content={"error": f"{type(exc).__name__}: {exc}"})
+
+
+@app.get("/api/user/{username}")
+def api_user(username: str):
+    """Fetch a user's profile + recent posts by @handle."""
+    if not tiktok_client.is_configured():
+        return JSONResponse(status_code=503,
+                            content={"error": "APIキーが未設定です（LIVEのみ対応）"})
+    try:
+        return {**tiktok_client.get_user(username), "data_source": "live"}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(status_code=502,
+                            content={"error": f"{type(exc).__name__}: {exc}"})
+
+
 @app.get("/api/stats")
 def api_stats():
     return _stats_with_source()

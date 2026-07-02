@@ -214,6 +214,70 @@ def search_videos(keywords: str, count: int = 20, limit: int = 20) -> list[dict]
     return _to_videos(raw, limit=limit, sort_by_views=False)
 
 
+_NUMERIC_ID_RE = re.compile(r"(\d{8,})")
+
+
+def _numeric_id(*vals) -> str | None:
+    for v in vals:
+        if v and str(v).isdigit():
+            return str(v)
+    return None
+
+
+def get_video(url_or_id: str) -> dict:
+    """Look up a single video by TikTok URL or numeric id. Returns one row."""
+    s = (url_or_id or "").strip()
+    m = _NUMERIC_ID_RE.search(s)
+    numeric = m.group(1) if m else None
+    if s.startswith("http"):
+        url = s
+    elif numeric:
+        url = f"https://www.tiktok.com/@x/video/{numeric}"
+    else:
+        raise ValueError("TikTokの動画URLまたは動画IDを入力してください")
+
+    payload = _get(os.getenv("TIKTOK_VIDEO_PATH", "video"), {"url": url})
+    data = payload.get("data")
+    if not isinstance(data, dict) or not data:
+        raise RuntimeError("動画が見つかりませんでした（URLをご確認ください）")
+    row = _to_videos([data], limit=1)[0]
+    # ensure an embeddable numeric id (the single-video endpoint puts the
+    # internal id in video_id; the numeric one is under id/aweme_id).
+    num = numeric or _numeric_id(data.get("id"), data.get("aweme_id"),
+                                 data.get("video_id"))
+    if num:
+        row["video_id"] = num
+    return row
+
+
+def get_user(username: str) -> dict:
+    """Fetch a user's profile + recent posts by @handle."""
+    handle = (username or "").strip().lstrip("@")
+    if not handle:
+        raise ValueError("ユーザー名（@ハンドル）を入力してください")
+
+    info = _get(os.getenv("TIKTOK_USERINFO_PATH", "user/info"),
+                {"unique_id": handle})
+    idata = info.get("data") or {}
+    user = idata.get("user") or {}
+    stats = idata.get("stats") or idata.get("statsV2") or {}
+    profile = {
+        "unique_id": user.get("uniqueId", handle),
+        "nickname": user.get("nickname", handle),
+        "verified": bool(user.get("verified")),
+        "signature": user.get("signature", "") or "",
+        "avatar": user.get("avatarThumb", "") or "",
+        "followers": int(stats.get("followerCount") or 0),
+        "hearts": int(stats.get("heartCount") or stats.get("heart") or 0),
+        "video_count": int(stats.get("videoCount") or 0),
+    }
+    posts = _get(os.getenv("TIKTOK_USERPOSTS_PATH", "user/posts"),
+                 {"unique_id": handle, "count": 20})
+    raw = _find_video_list(posts)
+    videos = _to_videos(raw, limit=20, sort_by_views=False)
+    return {"profile": profile, "videos": videos}
+
+
 def fetch_snapshot() -> tuple[list[dict], list[dict], list[dict]]:
     """Fetch the trending feed and derive videos / hashtags / sounds."""
     path = os.getenv("TIKTOK_TRENDING_PATH", "feed")
