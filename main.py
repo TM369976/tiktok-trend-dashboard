@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +30,8 @@ REFRESH_MINUTES = 15
 
 # Which source produced the latest snapshot: "live" (TikTok API) or "demo".
 DATA_SOURCE = "demo"
+# Last live-fetch error message (for /api/debug), None if last fetch was OK.
+LAST_FETCH_ERROR: str | None = None
 
 
 class ConnectionManager:
@@ -69,7 +72,7 @@ def refresh_data() -> str:
     Uses the live TikTok Research API when credentials are configured, and
     falls back to demo data if keys are missing or the API call fails.
     """
-    global DATA_SOURCE
+    global DATA_SOURCE, LAST_FETCH_ERROR
     captured_at = _now_iso()
 
     videos = hashtags = sounds = None
@@ -77,7 +80,9 @@ def refresh_data() -> str:
         try:
             videos, hashtags, sounds = tiktok_client.fetch_snapshot()
             DATA_SOURCE = "live"
+            LAST_FETCH_ERROR = None
         except Exception as exc:  # noqa: BLE001 — degrade gracefully, keep app up
+            LAST_FETCH_ERROR = f"{type(exc).__name__}: {exc}"
             print(f"[tiktok] live fetch failed, using demo data: {exc}")
             videos = hashtags = sounds = None
 
@@ -163,6 +168,21 @@ def api_hashtag_history(name: str, limit: int = 24):
 @app.get("/api/stats")
 def api_stats():
     return _stats_with_source()
+
+
+@app.get("/api/debug")
+def api_debug():
+    """Diagnose why data is live vs demo (does NOT expose the key itself)."""
+    key = os.getenv("TIKTOK_API_KEY")
+    return {
+        "configured": tiktok_client.is_configured(),
+        "key_len": len(key) if key else 0,
+        "region": os.getenv("TIKTOK_REGION"),
+        "count": os.getenv("TIKTOK_COUNT"),
+        "trending_path": os.getenv("TIKTOK_TRENDING_PATH"),
+        "data_source": DATA_SOURCE,
+        "last_fetch_error": LAST_FETCH_ERROR,
+    }
 
 
 @app.post("/api/refresh")
